@@ -3,6 +3,7 @@
 import importlib.util
 import os
 import sys
+import types
 
 import pytest
 
@@ -44,7 +45,9 @@ class FakeApp:
         return self.events.pop(eid, None) is not None
 
     def fireCustomEvent(self, eid, info):
-        return eid in self.events
+        for h in self.events[eid].handlers if eid in self.events else []:
+            h.notify(types.SimpleNamespace(additionalInfo=info))
+        return False                    # seen on Fusion 2707.1.38
 
 
 @pytest.fixture
@@ -75,12 +78,11 @@ def test_second_copy_does_not_break_the_first(two_copies):
     assert b._server is None and any("Another copy of FusionMCP" in line for line in app.logged)
     assert app.events[a.EVENT_ID].handlers            # the first copy can still reach the main thread
     b.stop(None)
-    a._fire("key")
+    assert app.events[a.EVENT_ID].handlers
 
 
-def test_undelivered_event_fails_at_once(two_copies):
-    app, a, _ = two_copies
+def test_request_runs_even_if_fire_returns_false(two_copies, monkeypatch):
+    _, a, _ = two_copies
     a.run(None)
-    app.events.clear()
-    with pytest.raises(RuntimeError, match="run only one"):
-        a._fire("key")
+    monkeypatch.setattr(a, "_handle", lambda req: req["op"])
+    assert a._queue.submit({"id": "1", "op": "ping"}, 1)["result"] == "ping"
