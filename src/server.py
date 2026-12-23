@@ -5,6 +5,7 @@ Phase 2 tools (STEP import from Inventor): import_step, inspect, screenshot, clo
 Phase 3 tools (CAM): cam_status, cam_create_setup, cam_list_strategies, cam_list_tools,
 cam_add_operation, cam_generate, cam_machining_time, cam_post.
 Phase 4 tool: gcode_check (external/gcode_check.py, runs outside Fusion).
+run_script: several of the tools above in one Python script (src/script_runner.py).
 Every tool takes and returns mm (times in s, feeds in mm/min).
 """
 
@@ -14,6 +15,7 @@ from mcp.server.fastmcp import FastMCP
 
 from .bridge_client import BridgeClient, BridgeError
 from .polling import poll_generation
+from .script_runner import run_script as _run_script
 
 mcp = FastMCP(
     "fusion-cam",
@@ -23,7 +25,8 @@ mcp = FastMCP(
         "Workflow: import_step (STEP exported from Inventor) -> inspect -> screenshot -> cam_create_setup -> "
         "cam_list_tools -> cam_add_operation (face, contour2d, drill, ...) -> cam_generate -> cam_machining_time -> "
         "cam_post -> gcode_check (always, before any machine) -> close_scratch. CAM tools only modify scratch "
-        "documents from import_step. "
+        "documents from import_step. When the steps are already known, or to loop over variants, send them as one "
+        "run_script; on an unfamiliar part use single calls and look at each result. "
         "All tool inputs and outputs are in mm (mm^2, mm^3), seconds and mm/min. A call that times out may still finish inside "
         "Fusion: call status and inspect before retrying it. "
         "execute_python runs on Fusion's main thread in a persistent namespace with app, ui, adsk, doc, "
@@ -378,6 +381,28 @@ def gcode_check(paths: list[str], stock_wcs_mm: list[float] | None = None, setup
     r["stock_source"] = source
     r["expected_tools"] = expected_tools
     return json.dumps(r, indent=1)
+
+
+# ---------------------------------------------------------------- several tools in one script
+@mcp.tool()
+def run_script(code: str, timeout_s: float = 900, max_output_chars: int = 20000) -> str:
+    """Run a Python script that calls this server's tools as functions; only what it print()s comes back.
+
+    Use it for a known sequence (a whole job) or a loop (cycle time against stepdown or tool). Use single
+    calls on an unfamiliar part, where each result decides the next step.
+    Every other tool here is a function with the same name and arguments, e.g.
+      part = import_step(r"C:\\parts\\plate.step"); cam_create_setup(stock_offset_mm=1)
+      cam_add_operation("face", tool_id="..."); cam_generate(); print(cam_machining_time()["total_s"])
+    They return the parsed JSON as dicts (execute_python returns text) and raise ToolError (.kind, .result)
+    on an error and also on parameter_errors, a failed import_step size check, cam_generate without
+    all_valid, and gcode_check ok=false. An uncaught error stops the script and the report lists the line
+    and the calls already made; nothing is rolled back. After a timeout or lost connection, later calls
+    in the script are refused. The same scratch-document guards apply.
+    The script runs in a fresh, normal Python process on this PC, outside Fusion and not sandboxed: no
+    app/adsk (use execute_python for that) and no variables kept between runs. timeout_s covers the
+    whole script; at the timeout the script is stopped, but a call in progress may still finish in Fusion.
+    """
+    return _run_script(code, timeout_s, max_output_chars)
 
 
 def main():

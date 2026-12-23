@@ -10,7 +10,7 @@ Verified on Fusion 2706.1.17 (Personal Use licence) and Inventor 2027.1, 2026-11
 
 ## Layout
 - `addin/FusionMCP`: the Fusion add-in. It runs a loopback socket bridge (127.0.0.1:27190, token in `%APPDATA%\FusionMCP\token`) and the ops that run on Fusion's main thread (`ops/*.py`, registered in `ops/__init__.py`). The maths with no Fusion import lives in `ops/geomcalc.py`, `ops/camcalc.py` and `ops/units.py`.
-- `src/`: the `fusion-cam` MCP server. Its tools are thin wrappers around `BridgeClient.call(op, args)`. Generation polling is in `src/polling.py`.
+- `src/`: the `fusion-cam` MCP server. Its tools are thin wrappers around `BridgeClient.call(op, args)`. Generation polling is in `src/polling.py`; `run_script` is `src/script_runner.py` (server side) and `src/script_child.py` (the process the script runs in).
 - `external/gcode_check.py`: the G-code checker (standard library only; usable as a library, a CLI or the `gcode_check` tool).
 - `skills/`: `fusion-cam-usage` (operating manual) and `fusion-cam-recipes` (machining choices), packaged as a plugin by `.claude-plugin/`.
 - `tests/`: unit tests (`pytest`) and live tests (`pytest -m fusion`). `tests/data/plate` holds the Fanuc programs posted for the test plate.
@@ -67,6 +67,7 @@ All tool inputs and outputs are in **mm** (mm², mm³), seconds and mm/min. The 
 | `cam_machining_time(target, rapid_mm_min=5000, tool_change_s=15)` | Cycle time (s), feed/rapid distance (mm), tool changes, per operation |
 | `cam_post(post="fanuc.cps", output_dir, filename, split="auto")` | G-code via an NC program. On Personal Use it posts one program per tool. Returns the `.nc` paths, line counts and file heads |
 | `gcode_check(paths, stock_wcs_mm=None, setup, limits_wcs_mm, expected_tools, camotics=True)` | Runs **outside Fusion**: height-map stock simulation plus rule checks by line, and CAMotics side by side when installed. The stock and tool list come from the setup if not given |
+| `run_script(code, timeout_s=900, max_output_chars=20000)` | Runs a Python script that calls the tools above as functions, and returns only what it prints (see below) |
 
 Tools that modify documents (`import_step`, `close_scratch` and every `cam_*` op that creates or posts) refuse while a Fusion command dialog is open. The CAM tools only modify scratch documents from `import_step` unless you pass `allow_user_document=true`. A call that times out may still be running in Fusion, so call `status`/`inspect`/`cam_status` before retrying.
 
@@ -107,6 +108,25 @@ gcode_check(paths=[...the 4 files...])   # ok; removed 9524 mm³, remaining 3738
 close_scratch(scratch_id=...)
 ```
 G-code check CLI: `python external/gcode_check.py --stock -41,-26,-11,41,26,0 --tools 1,2,3,4 file1.nc file2.nc`. The sample tools carry generic feeds and speeds; set `tool_spindleSpeed`/`tool_feedCutting` before machining anything real.
+
+## Several tools in one script
+`run_script` replaces a round trip per tool with one call. Use it when the steps are known, or to loop over variants. On an unfamiliar part, single calls are better, because each result decides the next step.
+```python
+part = import_step(r"C:\Fusion MCP\test_output\MCP_Test_Plate.step", expected_size_mm=[80, 50, 10])
+cam_create_setup(stock_offset_mm=1)
+for stepdown in (2, 4, 5):
+    cam_add_operation("contour2d", "593e3a17-2722-4974-b6d6-46521c351aa6", name=f"outline {stepdown}",
+                      geometry={"contour": "outline", "side": "outside"},
+                      params={"doMultipleDepths": True, "maximumStepdown": f"{stepdown} mm"})
+cam_generate()
+for op in cam_machining_time(rapid_mm_min=5000)["per_operation"]:
+    print(op)
+close_scratch(scratch_id=part["scratch_id"])
+```
+- The functions have the same names, arguments and scratch-document guards as the tools, and return dicts (`execute_python` returns text).
+- The script stops at the first failure and the report gives the line and the calls already made. Nothing is rolled back. Failures include `parameter_errors`, a failed `import_step` size check, `cam_generate` without `all_valid` and `gcode_check` with `ok: false`. Catch `ToolError` (`.kind`, `.result`) to carry on.
+- After a timeout or a lost connection, the rest of the script's calls are refused, because Fusion's state is unknown.
+- It runs in its own Python process on your PC, outside Fusion, with your user's permissions. It is not a sandbox, so review scripts as you would any other command.
 
 ## Known limits
 - **Fusion Personal Use**: no tool changes in one NC program (so `cam_post` splits per tool), and rapids are posted at the cutting feed. An Education licence removes both.
