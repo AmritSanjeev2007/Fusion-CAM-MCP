@@ -192,6 +192,7 @@ dies. So:
 | `parameter_errors: {name: "no such parameter"}` | That strategy has no such parameter. Lengths need units (`"1 mm"`); choice values need quotes inside the string (`"'deep-drilling'"`). |
 | `operations without a valid toolpath` on post | Run `cam_generate` first; check the op's `error` in `cam_status`. |
 | Timed out "while running" | It may still finish. Use `status`, then `cam_status`, then `cam_generate(job=…)`. |
+| Every call times out "before Fusion's main thread picked it up" with no dialog open | Look for **two FusionMCP entries** in Shift+S > Add-Ins. Stop both, untick Run on Startup on one, then run the other. |
 | New tool or argument missing in the MCP tool list | The server started before the change; it needs a new session. |
 | `reload_api` didn't pick up a change to `state.py`, `breadcrumb.py`, `bridge/*` or `FusionMCP.py` | Stop and run the add-in in Fusion (Shift+S > Add-Ins). |
 

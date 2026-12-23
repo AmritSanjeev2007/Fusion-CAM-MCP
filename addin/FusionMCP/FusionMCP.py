@@ -69,7 +69,9 @@ class _DispatchHandler(adsk.core.CustomEventHandler):
 
 
 def _fire(key: str) -> None:
-    _app.fireCustomEvent(EVENT_ID, key)
+    if _app.fireCustomEvent(EVENT_ID, key) is False:
+        raise RuntimeError("Fusion did not accept the dispatch event. Stop every FusionMCP entry in "
+                           "Shift+S > Add-Ins, then run only one.")
 
 
 def run(context):
@@ -80,13 +82,21 @@ def run(context):
         if state.last_crash:
             log(f"WARNING: Fusion crashed during '{state.last_crash['op']}' "
                 f"({state.last_crash['summary']}) at {state.last_crash['when']}")
+        _queue = mainthread.MainThreadQueue(_fire)
+        token = protocol.ensure_token()
+        # The port comes first: if another copy of the add-in has it, fail before touching the event,
+        # which has the same ID in every copy.
+        try:
+            _server = tcp_server.start(_queue.submit, token, log=log)
+        except OSError as e:
+            raise RuntimeError(f"port {protocol.port()} is not available ({e}). Another copy of FusionMCP is "
+                               "probably running: keep only one in Shift+S > Add-Ins.") from e
         _event = _app.registerCustomEvent(EVENT_ID)
+        if _event is None:
+            raise RuntimeError(f"custom event {EVENT_ID} is already registered by another copy of FusionMCP")
         h = _DispatchHandler()
         _event.add(h)
         _handlers.append(h)
-        _queue = mainthread.MainThreadQueue(_fire)
-        token = protocol.ensure_token()
-        _server = tcp_server.start(_queue.submit, token, log=log)
         log(f"listening on {protocol.HOST}:{_server.server_address[1]} "
             f"(add-in {tcp_server.ADDIN_VERSION}, Fusion {_app.version}, Python {sys.version.split()[0]})")
     except Exception:
@@ -105,7 +115,7 @@ def stop(context):
         if _event is not None:
             for h in _handlers:
                 _event.remove(h)
-        _app.unregisterCustomEvent(EVENT_ID)
+            _app.unregisterCustomEvent(EVENT_ID)     # only if this copy registered it
     except Exception:
         pass
     _handlers.clear()
