@@ -69,9 +69,9 @@ class _DispatchHandler(adsk.core.CustomEventHandler):
 
 
 def _fire(key: str) -> None:
-    if _app.fireCustomEvent(EVENT_ID, key) is False:
-        raise RuntimeError("Fusion did not accept the dispatch event. Stop every FusionMCP entry in "
-                           "Shift+S > Add-Ins, then run only one.")
+    # Ignore the return value: Fusion 2707.1.38 returned False with the event registered and one copy
+    # running. An event that really is lost shows up as a timeout.
+    _app.fireCustomEvent(EVENT_ID, key)
 
 
 def run(context):
