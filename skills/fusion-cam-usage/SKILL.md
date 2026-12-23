@@ -108,6 +108,22 @@ Claude ─stdio─> fusion-cam-mcp.exe (src/server.py) ─TCP 127.0.0.1:27190 + 
 | `cam_status(check=True)` | Setups, ops, tools, validity, NC programs, `last_crash`. |
 | `gcode_check(paths, stock_wcs_mm=None, setup=None, limits_wcs_mm, expected_tools, camotics=True)` | **Always run it on posted files.** It runs outside Fusion. If no stock is given, the stock box and tool list come from the setup. Plate: `ok: true`, 3 info `BELOW_STOCK` (through cuts), removed 9524 mm³, remaining 37380 against CAD 37395. With CAMotics 1.2.0 installed it also runs camsim (about 10 s): `simulation_comparison` gives built-in 9524 against CAMotics 9767 mm³ (+2.55 %), and more than 5 % apart gives `SIM_DISAGREE`. |
 
+### Several tools in one call: `run_script(code, timeout_s=900, max_output_chars=20000)`
+Tested against a fake add-in only, not yet on a live Fusion.
+- Runs a Python script in which every other tool is a function with the same name and arguments. **Only what it `print()`s comes back**, plus a status line and any warnings.
+- Use it when the steps are known (the job in section 5) or for loops (cycle time against stepdown or tool). On an unfamiliar part use single calls, and `screenshot` before trusting the result.
+- Functions return dicts; `execute_python` returns text. The script runs outside Fusion, so `app`/`adsk` exist only inside `execute_python("...")`. No variables are kept between runs.
+- It stops at the first failure: tool errors, `parameter_errors`, a failed size check, `all_valid: false`, `gcode_check` `ok: false`. The report lists the line and the calls already made. Nothing is rolled back, so **continue from there; don't rerun the whole script** (a second `import_step` makes a second document).
+- `except ToolError as e` (`e.kind`, `e.result`) lets a loop carry on. After a timeout or lost connection all later calls are refused: call `status` first. The crash rules in section 6 still apply.
+```python
+part = import_step(r"C:\Fusion MCP\test_output\part.step", expected_size_mm=[80, 50, 10])
+print(part["scratch_id"])
+cam_create_setup(stock_offset_mm=1)
+cam_add_operation("face", "49d0ef72-1d9e-4d80-aa4c-2fd9384de358")
+cam_generate()
+print(cam_machining_time()["total_s"])
+```
+
 ## 5. Worked job: the Inventor test plate
 
 ```text
